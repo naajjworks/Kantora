@@ -1864,7 +1864,10 @@ function captureAssignmentDraftFromDOM(){
     options:(question.options||[]).map((option,optionIndex)=>
       form.querySelector(`[data-q-option="${index}-${optionIndex}"]`)?.value??option??""
     ),
-    correct:Number(form.querySelector(`[data-q-correct="${index}"]`)?.value??question.correct??0),
+    correct:(()=>{
+      const value=form.querySelector(`[data-q-correct="${index}"]`)?.value;
+      return value===""||value===undefined? -1:Number(value);
+    })(),
     points:Number(form.querySelector(`[data-q-points="${index}"]`)?.value??question.points??10)
   }));
   state.quizDraft=questions;
@@ -2314,13 +2317,19 @@ async function resumePendingDeletions(){
 }
 
 function renderSubmissionAnswer(value,assignmentType="",quizDetails={}){
-  const raw=String(value||"").trim();
-  if(!raw)return `<p class="answer-empty">Siswa belum menuliskan jawaban teks.</p>`;
+  const unpacked=unpackSubmissionFileMeta(value);
+  const raw=String(unpacked.text||"").trim();
+  const extracted=String(unpacked.meta?.extracted_text||"").trim();
+  const displayRaw=raw||extracted;
+  if(!displayRaw){
+    return `<p class="answer-empty">Siswa belum menuliskan jawaban teks.</p>`;
+  }
+  let answerMarkup="";
   try{
-    const parsed=JSON.parse(raw);
+    const parsed=JSON.parse(displayRaw);
     if(Array.isArray(parsed?.answers)){
       const questions=quizDetails.questions||[];
-      return `<div class="quiz-answer-summary">${parsed.answers.map((a,i)=>{
+      answerMarkup=`<div class="quiz-answer-summary">${parsed.answers.map((a,i)=>{
         const question=questions.find(q=>String(q.id)===String(a.question_id||a.questionId||""));
         const option=question?(quizDetails.optionsByQuestion?.[question.id]||[]).find(o=>String(o.id)===String(a.option_id||a.optionId||"")):null;
         const questionText=a.question||question?.question_text||"Pertanyaan tersimpan";
@@ -2328,31 +2337,34 @@ function renderSubmissionAnswer(value,assignmentType="",quizDetails={}){
         const answerText=a.answer||a.option_text||option?.option_text||(rawOption?"Pilihan tersimpan (opsi lama tidak tersedia)":"Belum dijawab");
         return `<div class="readonly-answer"><strong>${i+1}. ${esc(questionText)}</strong><p>${esc(answerText)}</p></div>`;
       }).join("")}</div>`;
-    }
-    const answerMap=parsed?.answers&&typeof parsed.answers==="object"?parsed.answers:parsed;
-    if(answerMap&&typeof answerMap==="object"&&!Array.isArray(answerMap)){
-      const questions=quizDetails.questions||[];
-      const rows=Object.entries(answerMap).map(([key,value],index)=>{
-        const question=questions.find(q=>String(q.id)===String(key));
-        const option=question?(quizDetails.optionsByQuestion?.[question.id]||[]).find(o=>String(o.id)===String(value)):null;
-        const isUuid=/^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(String(key));
-        const isOptionUuid=/^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(String(value));
-        const label=question?.question_text||(isUuid?"Pertanyaan tersimpan":key.replace(/[_-]+/g," "));
-        const answer=option?.option_text||(isOptionUuid?"Pilihan tersimpan (opsi lama tidak tersedia)":String(value??""));
-        return `<div class="answer-json-row"><strong>${index+1}. ${esc(label)}</strong><p>${esc(answer||"Belum dijawab")}</p></div>`;
-      }).join("");
-      if(rows)return `<div class="quiz-answer-summary">${rows}</div>`;
-    }
-    if(Array.isArray(parsed)){
-      const rows=parsed.map((item,index)=>`<div class="answer-json-row"><strong>${index+1}.</strong><p>${esc(typeof item==="object"?JSON.stringify(item,null,2):item)}</p></div>`).join("");
-      return `<div class="quiz-answer-summary">${rows}</div>`;
-    }
-    if(parsed&&typeof parsed==="object"){
-      const rows=Object.entries(parsed).map(([key,item])=>`<div class="answer-json-row"><strong>${esc(key.replace(/[_-]+/g," "))}</strong><p>${esc(typeof item==="object"?JSON.stringify(item,null,2):item)}</p></div>`).join("");
-      return `<div class="quiz-answer-summary">${rows}</div>`;
+    }else{
+      const answerMap=parsed?.answers&&typeof parsed.answers==="object"?parsed.answers:parsed;
+      if(answerMap&&typeof answerMap==="object"&&!Array.isArray(answerMap)){
+        const questions=quizDetails.questions||[];
+        const rows=Object.entries(answerMap).map(([key,value],index)=>{
+          const question=questions.find(q=>String(q.id)===String(key));
+          const option=question?(quizDetails.optionsByQuestion?.[question.id]||[]).find(o=>String(o.id)===String(value)):null;
+          const isUuid=/^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(String(key));
+          const isOptionUuid=/^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(String(value));
+          const label=question?.question_text||(isUuid?"Pertanyaan tersimpan":key.replace(/[_-]+/g," "));
+          const answer=option?.option_text||(isOptionUuid?"Pilihan tersimpan (opsi lama tidak tersedia)":String(value??""));
+          return `<div class="answer-json-row"><strong>${index+1}. ${esc(label)}</strong><p>${esc(answer||"Belum dijawab")}</p></div>`;
+        }).join("");
+        if(rows)answerMarkup=`<div class="quiz-answer-summary">${rows}</div>`;
+      }
+      if(!answerMarkup&&Array.isArray(parsed)){
+        answerMarkup=`<div class="quiz-answer-summary">${parsed.map((item,index)=>`<div class="answer-json-row"><strong>${index+1}.</strong><p>${esc(typeof item==="object"?JSON.stringify(item,null,2):item)}</p></div>`).join("")}</div>`;
+      }
+      if(!answerMarkup&&parsed&&typeof parsed==="object"){
+        answerMarkup=`<div class="quiz-answer-summary">${Object.entries(parsed).map(([key,item])=>`<div class="answer-json-row"><strong>${esc(key.replace(/[_-]+/g," "))}</strong><p>${esc(typeof item==="object"?JSON.stringify(item,null,2):item)}</p></div>`).join("")}</div>`;
+      }
     }
   }catch(_){}
-  return `<p>${esc(raw)}</p>`;
+  if(!answerMarkup)answerMarkup=`<p>${esc(raw||extracted)}</p>`;
+  const extractedSupplement=raw&&extracted&&extracted!==raw
+    ?`<details class="submission-extracted-content" style="margin-top:12px"><summary><strong>Isi lampiran yang dibaca sistem untuk evaluasi</strong></summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:420px;overflow:auto;font:inherit;font-size:11px;line-height:1.6;margin-top:10px">${esc(extracted.slice(0,30000))}${extracted.length>30000?"\n\n[Isi dokumen dipotong pada tampilan; evaluasi tetap menggunakan teks yang tersedia.]":""}</pre></details>`
+    :"";
+  return `${answerMarkup}${extractedSupplement}`;
 }
 
 function fail(error){
@@ -2432,6 +2444,116 @@ function packAssignmentDescription(description,meta={}){
   }))}-->`;
   return `${clean}${clean?"\n\n":""}${marker}`;
 }
+
+const KANTORA_SUBMISSION_FILE_MARKER = /<!--KANTORA_SUBMISSION_FILE_V1:([\s\S]*?)-->/;
+
+function unpackSubmissionFileMeta(value){
+  const raw=String(value||"");
+  const match=raw.match(KANTORA_SUBMISSION_FILE_MARKER);
+  let meta={};
+  if(match){
+    try{meta=JSON.parse(decodeURIComponent(match[1]))||{};}
+    catch(error){console.warn("Metadata lampiran pengumpulan tidak dapat dibaca:",error);}
+  }
+  return {text:raw.replace(KANTORA_SUBMISSION_FILE_MARKER,"").trim(),meta};
+}
+
+function packSubmissionFileMeta(value,meta={}){
+  const clean=String(value||"").replace(KANTORA_SUBMISSION_FILE_MARKER,"").trim();
+  const hasMeta=meta&&Object.values(meta).some(value=>
+    value!==null&&value!==undefined&&value!==""
+  );
+  if(!hasMeta)return clean||null;
+  const marker=`<!--KANTORA_SUBMISSION_FILE_V1:${encodeURIComponent(JSON.stringify(meta))}-->`;
+  return `${clean}${clean?"\n\n":""}${marker}`;
+}
+
+function submissionEvaluationText(submission){
+  const unpacked=unpackSubmissionFileMeta(submission?.response_text||"");
+  return [
+    unpacked.text,
+    submission?.external_completion_note||"",
+    unpacked.meta?.extracted_text||""
+  ].map(value=>String(value||"").trim()).filter(Boolean).join("\n\n").slice(0,120000);
+}
+
+function normalizeSubmissionStoragePath(value){
+  const raw=String(value||"").trim();
+  if(!raw)return "";
+  let pathname=raw.split(/[?#]/,1)[0];
+  try{
+    if(/^https?:\/\//i.test(raw)){
+      pathname=new URL(raw).pathname;
+    }
+  }catch(_){}
+  const lower=pathname.toLowerCase();
+  const markers=[
+    "/storage/v1/object/sign/kantora-private/",
+    "/storage/v1/object/authenticated/kantora-private/",
+    "/storage/v1/object/public/kantora-private/",
+    "/storage/v1/object/kantora-private/"
+  ];
+  for(const marker of markers){
+    const index=lower.indexOf(marker);
+    if(index>=0){
+      pathname=pathname.slice(index+marker.length);
+      break;
+    }
+  }
+  pathname=pathname.replace(/^\/+/, "");
+  if(pathname.toLowerCase().startsWith("kantora-private/")){
+    pathname=pathname.slice("kantora-private/".length);
+  }
+  try{pathname=decodeURIComponent(pathname);}catch(_){}
+  return pathname.replace(/^\/+/, "").trim();
+}
+
+function submissionFileAccessUrl(submission){
+  // Data lama bisa berupa object path, bucket-prefixed path, atau signed URL.
+  // Selalu ubah ke object path relatif sebelum meminta signed URL baru.
+  return normalizeSubmissionStoragePath(submission?.submitted_file_path||"");
+}
+
+function renderStudentAutoEvaluation(evaluation,maxScore,submission,assignmentType="",evaluationMessage=""){
+  const fileMeta=unpackSubmissionFileMeta(submission?.response_text||"").meta;
+  if(!evaluation){
+    const reason=evaluationMessage||(
+      assignmentType==="quiz"
+        ?"Kunci jawaban kuis belum lengkap atau evaluasi belum dapat diambil dari Supabase."
+        :fileMeta?.extraction_message||(
+          fileMeta?.extraction_status==="unsupported"
+            ?"Format berkas ini belum didukung untuk ekstraksi otomatis."
+            :"Rubrik belum tersedia atau isi jawaban belum dapat dibaca oleh sistem."
+        )
+    );
+    return `<div class="notice info"><strong>Evaluasi otomatis belum tersedia.</strong> ${esc(reason)} Guru tetap dapat melakukan penilaian mandiri.</div>`;
+  }
+  const percent=Number(maxScore)>0?Number(evaluation.score)/Number(maxScore)*100:0;
+  const quizItems=evaluation.analysis?.assignment_type==="quiz"
+    ?(evaluation.analysis.items||[]).filter(item=>item.kind==="question")
+    :[];
+  const quizBreakdown=quizItems.length?`
+    <div style="margin-top:12px;padding-top:10px;border-top:1px solid #dce5ef">
+      <strong>Rincian benar / salah per soal</strong>
+      ${quizItems.map((item,index)=>`
+        <div style="padding:9px 0;border-bottom:1px solid #e8edf3">
+          <div style="display:flex;justify-content:space-between;gap:10px">
+            <b>Soal ${Number(item.question_order||index+1)}</b>
+            <b style="color:${item.correct?"#23835e":"#c34a4a"}">${item.correct?"Benar":"Salah"} · ${Number(item.earned||0)}/${Number(item.max_points||0)} poin</b>
+          </div>
+          <small>Jawabanmu: ${esc(item.selected_answer||"Belum dijawab")}</small>
+          ${!item.correct?`<small style="display:block">Kunci jawaban: ${esc(item.correct_answer||"Belum tersedia")}</small>`:""}
+        </div>`).join("")}
+    </div>`:"";
+  return `<div class="notice info">
+    <strong>Evaluasi Otomatis Awal · ${Number(evaluation.score).toLocaleString("id-ID",{maximumFractionDigits:2})}/${Number(maxScore||100).toLocaleString("id-ID")}</strong>
+    <div style="margin:6px 0"><b>${Math.round(percent)}% · ${esc(competencyLabel(percent))}</b></div>
+    <p style="margin:6px 0">${esc(evaluation.feedback||"Evaluasi awal berhasil dihitung dari jawaban yang dikumpulkan.")}</p>
+    ${quizBreakdown}
+    <small>Ini adalah hasil evaluasi otomatis sementara. Nilai dan umpan balik dapat berubah setelah guru melakukan evaluasi mandiri dan memublikasikan penilaian akhir.</small>
+  </div>`;
+}
+
 
 function parseRubricRows(text,maxScore=100){
   const lines=String(text||"").split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
@@ -2601,26 +2723,54 @@ function rubricQuestionOverlap(criterion,question){
 }
 
 async function loadQuizEvaluationDetails(assignmentId){
+  // Kunci jawaban tidak perlu dibaca langsung dari browser.
+  // Rincian soal dan opsi saja cukup untuk menampilkan jawaban siswa.
   const questions=await query(sb.from("quiz_questions")
     .select("id,assignment_id,question_text,question_order,points")
     .eq("assignment_id",assignmentId).order("question_order"));
   if(!questions.length)return {questions:[],keysByQuestion:{},optionsByQuestion:{}};
 
   const questionIds=questions.map(q=>q.id);
-  const [keys,options]=await Promise.all([
-    query(sb.from("quiz_answer_keys")
-      .select("question_id,correct_option_id").in("question_id",questionIds)),
-    query(sb.from("quiz_options")
-      .select("id,question_id,option_text,option_order").in("question_id",questionIds))
-  ]);
+  const options=await query(sb.from("quiz_options")
+    .select("id,question_id,option_text,option_order")
+    .in("question_id",questionIds)
+    .order("option_order"));
   return {
     questions,
-    keysByQuestion:Object.fromEntries(keys.map(x=>[x.question_id,x])),
+    keysByQuestion:{},
     optionsByQuestion:options.reduce((map,option)=>{
       (map[option.question_id] ||= []).push(option);
       return map;
     },{})
   };
+}
+
+async function loadQuizEvaluationForSubmission(submissionId){
+  if(!submissionId){
+    return {evaluation:null,message:"ID pengumpulan tidak tersedia."};
+  }
+  const result=await query(sb.rpc("kantora_quiz_evaluation",{
+    p_submission_id:String(submissionId)
+  }));
+  if(!result||result.status!=="ok"){
+    return {
+      evaluation:null,
+      message:result?.message||"Evaluasi kuis belum tersedia. Pastikan kunci jawaban guru sudah tersimpan."
+    };
+  }
+  return {
+    evaluation:{
+      score:Number(result.score||0),
+      feedback:String(result.feedback||"Evaluasi otomatis kuis berhasil dihitung dari kunci jawaban guru."),
+      criterionScores:{},
+      analysis:result.analysis||{version:1,assignment_type:"quiz",items:[]}
+    },
+    message:""
+  };
+}
+
+async function loadStudentQuizEvaluation(submissionId){
+  return loadQuizEvaluationForSubmission(submissionId);
 }
 
 function buildAutomaticEvaluation(assignment,submission,criteria,quizDetails={}){
@@ -2660,30 +2810,6 @@ function buildAutomaticEvaluation(assignment,submission,criteria,quizDetails={})
     const earnedPoints=questionRows.reduce((sum,row)=>sum+row.earned,0);
     const overallPercent=earnedPoints/totalPoints*100;
 
-    for(const criterion of criteria||[]){
-      const related=questions
-        .map(question=>({
-          question,
-          result:questionRows.find(row=>row.id===question.id),
-          overlap:rubricQuestionOverlap(criterion,question)
-        }))
-        .filter(row=>row.overlap>0);
-      const percent=related.length
-        ?related.reduce((sum,row)=>sum+row.result.percent,0)/related.length
-        :overallPercent;
-      const earned=Math.round(Number(criterion.max_points||0)*percent)/100;
-      criterionScores[criterion.id]=earned;
-      items.push({
-        kind:"criterion",
-        id:criterion.id,
-        name:criterion.criterion_name,
-        earned,
-        max_points:Number(criterion.max_points||0),
-        percent,
-        related_questions:related.map(row=>row.question.question_text)
-      });
-    }
-
     questionRows.forEach(row=>items.push({
       kind:"question",
       id:row.id,
@@ -2697,15 +2823,8 @@ function buildAutomaticEvaluation(assignment,submission,criteria,quizDetails={})
       correct_answer:row.correct_answer
     }));
 
-    let score;
-    if(criteria?.length){
-      const maxRubric=criteria.reduce((sum,c)=>sum+Number(c.max_points||0),0);
-      const earnedRubric=criteria.reduce((sum,c)=>sum+Number(criterionScores[c.id]||0),0);
-      score=maxRubric>0?(earnedRubric/maxRubric)*maxScore:(overallPercent/100)*maxScore;
-    }else{
-      score=(overallPercent/100)*maxScore;
-    }
-    score=Math.round(score*100)/100;
+    // Kuis dinilai murni dari kunci jawaban per soal, tanpa rubrik.
+    const score=Math.round((overallPercent/100)*maxScore*100)/100;
 
     const strongest=questionRows.filter(row=>row.correct).map(row=>`Soal ${row.question_order}`);
     const weakest=questionRows.filter(row=>!row.correct).map(row=>`Soal ${row.question_order}`);
@@ -2722,10 +2841,7 @@ function buildAutomaticEvaluation(assignment,submission,criteria,quizDetails={})
     };
   }
 
-  const answerText=[
-    submission?.response_text||"",
-    submission?.external_completion_note||""
-  ].filter(Boolean).join("\n").trim();
+  const answerText=submissionEvaluationText(submission);
   if(!answerText||!criteria?.length)return null;
 
   const answerTokens=normalizeScoringText(answerText).split(" ").filter(Boolean);
@@ -3543,8 +3659,15 @@ async function studentDashboard(){
     const value=task?.due_at?new Date(task.due_at).getTime():Number.POSITIVE_INFINITY;
     return Number.isFinite(value)?value:Number.POSITIVE_INFINITY;
   };
-  const unsubmittedTasks=tasks.filter(task=>!submitted.includes(task.id));
-  const alertTask=[...(unsubmittedTasks.length?unsubmittedTasks:tasks)].sort((a,b)=>
+  const now=Date.now();
+  const alertCandidates=tasks.filter(task=>
+    !submitted.includes(task.id)&&
+    task.due_at&&
+    Number.isFinite(dueTimestamp(task))&&
+    dueTimestamp(task)>now&&
+    !deadlinePassed(task)
+  );
+  const alertTask=[...alertCandidates].sort((a,b)=>
     dueTimestamp(a)-dueTimestamp(b)||
     new Date(a.created_at||0)-new Date(b.created_at||0)
   )[0]||null;
@@ -3791,10 +3914,12 @@ function questionDraftHTML(){
           </div>`).join("")}
       </div>
       <div class="form-grid">
-        <div class="field"><label>Jawaban Benar</label>
-          <select data-q-correct="${i}">
-            ${q.options.map((_,j)=>`<option value="${j}" ${q.correct===j?"selected":""}>Pilihan ${String.fromCharCode(65+j)}</option>`).join("")}
+        <div class="field"><label>Kunci Jawaban (pilih opsi yang benar)</label>
+          <select data-q-correct="${i}" required>
+            <option value="" disabled ${Number(q.correct??-1)<0?"selected":""}>Pilih jawaban yang benar</option>
+            ${q.options.map((option,j)=>`<option value="${j}" ${Number(q.correct)===j?"selected":""}>Pilihan ${String.fromCharCode(65+j)} — ${esc(option||"Belum diisi")}</option>`).join("")}
           </select>
+          <span class="field-help">Kunci ini dipakai sistem untuk menentukan benar/salah dan menghitung nilai kuis. Kunci tidak ditampilkan kepada siswa sebelum pengumpulan.</span>
         </div>
         <div class="field"><label>Poin</label>
           <input type="number" min="1" data-q-points="${i}" value="${q.points}">
@@ -3939,16 +4064,17 @@ async function teacherAssignments(){
             <div class="panel-heading" style="margin-top:10px"><h3>Pertanyaan Kuis</h3><button type="button" class="btn btn-secondary btn-small" data-action="add-question">+ Tambah Soal</button></div>
             <div id="questionDraft">${questionDraftHTML()}</div>
           </div>`:""}
+        ${state.assignmentType!=="quiz"?`
+          <div class="assignment-form-section">
+            <div class="assignment-form-heading"><span>${state.assignmentType==="external"?"05":"04"}</span><div><strong>Rubrik dan pedoman penskoran</strong><small>Kriteria yang dibaca sistem untuk estimasi awal dan dikoreksi guru sebelum publikasi.</small></div></div>
+            <div class="field">
+              <label>Kriteria Rubrik Penilaian</label>
+              <textarea name="rubrics" rows="6" placeholder="Contoh format fleksibel (satu kriteria per baris):&#10;Ketepatan data | Data sesuai sumber dan tidak ada kesalahan | 25&#10;Kelengkapan dokumen | Seluruh bagian wajib tersedia | 25&#10;Analisis | Alasan dan keputusan didukung bukti | 30&#10;Kerapian format | Dokumen mengikuti format perusahaan | 20">${esc(rubricsText)}</textarea>
+              <span class="field-help">Boleh ditulis sebagai “Nama kriteria | deskripsi | skor maksimum”, “Nama: deskripsi (maks 25)”, atau satu kriteria per baris. Jika skor maksimum tidak ditulis, sistem membaginya secara merata. Agar lebih terukur, tuliskan deskriptor tiap tingkat capaian (misalnya Skor 4: sangat tepat; Skor 3: tepat dengan sedikit kekurangan; Skor 2: beberapa kesalahan; Skor 1: belum sesuai). Rumus nilai berbasis rubrik: total skor perolehan ÷ total skor maksimum × nilai maksimum tugas.</span>
+            </div>
+          </div>`:""}
         <div class="assignment-form-section">
-          <div class="assignment-form-heading"><span>${state.assignmentType==="quiz"||state.assignmentType==="external"?"05":"04"}</span><div><strong>Rubrik dan pedoman penskoran</strong><small>Kriteria yang dibaca sistem untuk estimasi awal dan dikoreksi guru sebelum publikasi.</small></div></div>
-          <div class="field">
-            <label>Kriteria Rubrik Penilaian</label>
-            <textarea name="rubrics" rows="6" placeholder="Contoh format fleksibel (satu kriteria per baris):&#10;Ketepatan data | Data sesuai sumber dan tidak ada kesalahan | 25&#10;Kelengkapan dokumen | Seluruh bagian wajib tersedia | 25&#10;Analisis | Alasan dan keputusan didukung bukti | 30&#10;Kerapian format | Dokumen mengikuti format perusahaan | 20">${esc(rubricsText)}</textarea>
-            <span class="field-help">Boleh ditulis sebagai “Nama kriteria | deskripsi | skor maksimum”, “Nama: deskripsi (maks 25)”, atau satu kriteria per baris. Jika skor maksimum tidak ditulis, sistem membaginya secara merata. Agar lebih terukur, tuliskan deskriptor tiap tingkat capaian (misalnya Skor 4: sangat tepat; Skor 3: tepat dengan sedikit kekurangan; Skor 2: beberapa kesalahan; Skor 1: belum sesuai). Rumus nilai berbasis rubrik: total skor perolehan ÷ total skor maksimum × nilai maksimum tugas. Untuk kuis, sistem menghitung jawaban benar berdasarkan kunci.</span>
-          </div>
-        </div>
-        <div class="assignment-form-section">
-          <div class="assignment-form-heading"><span>${state.assignmentType==="quiz"||state.assignmentType==="external"?"06":"05"}</span><div><strong>Dokumen pendukung</strong><small>File referensi yang akan dibaca siswa saat mengerjakan.</small></div></div>
+          <div class="assignment-form-heading"><span>${state.assignmentType==="external"?"06":"05"}</span><div><strong>Dokumen pendukung</strong><small>File referensi yang akan dibaca siswa saat mengerjakan.</small></div></div>
           ${editing?.files?.length?`<div class="field"><label>Dokumen Pendukung Saat Ini</label>${editing.files.filter(f=>!isPendingDeletion("assignment_file",f.id)).map(f=>`<div class="existing-file"><span>${uiIcon("file",16)}</span><span>${esc(f.file_name)}</span><button type="button" data-remove-assignment-file="${f.id}" title="Hapus lampiran">${uiIcon("trash",14)}</button></div>`).join("")}</div>`:""}
           <div class="field"><label>${editing?"Tambah Lampiran":"Dokumen Pendukung"}</label><input name="files" type="file" multiple><span class="field-help">Maksimal 5 berkas untuk satu penugasan, maksimal 10 MB per berkas.</span></div>
         </div>
@@ -4161,6 +4287,9 @@ async function studentTask(){
       .maybeSingle())
   ]);
 
+  if(submission?.submitted_file_path){
+    await refreshStudentSubmissionFileAccess(submission);
+  }
   const files=allFiles.filter(f=>!isPendingDeletion("assignment_file",f.id));
   const locked=deadlinePassed(task);
   if(state.deadlineTimer){
@@ -4183,11 +4312,33 @@ async function studentTask(){
     questions=await query(sb.from("quiz_questions")
       .select("id,question_text,question_order,points")
       .eq("assignment_id",id).order("question_order"));
-    for(const q of questions){
-      q.options=await query(sb.from("quiz_options")
+    for(const question of questions){
+      question.options=await query(sb.from("quiz_options")
         .select("id,option_text,option_order")
-        .eq("question_id",q.id).order("option_order"));
+        .eq("question_id",question.id).order("option_order"));
     }
+  }
+
+  let autoEvaluation=null;
+  let autoEvaluationMessage="";
+  if(submission&&task.type==="quiz"){
+    try{
+      const result=await loadStudentQuizEvaluation(submission.id);
+      autoEvaluation=result.evaluation;
+      autoEvaluationMessage=result.message;
+    }catch(error){
+      console.warn("Evaluasi kuis siswa belum dapat dimuat:",error);
+      autoEvaluationMessage="Evaluasi kuis belum dapat dimuat dari Supabase. Pastikan SQL patch KANTORA sudah dijalankan.";
+    }
+  }else if(submission){
+    let rubricCriteria=[];
+    try{
+      rubricCriteria=await query(sb.from("rubric_criteria")
+        .select("*").eq("assignment_id",id).order("criterion_order"));
+    }catch(error){
+      console.warn("Rubrik otomatis belum dapat dibaca dari akun siswa:",error);
+    }
+    autoEvaluation=buildAutomaticEvaluation(task,submission,rubricCriteria);
   }
 
   const previousAnswers=storedQuizAnswers(submission);
@@ -4196,8 +4347,8 @@ async function studentTask(){
   const attachmentView=submission?.submitted_file_path?`
     <div class="document-row answer-file">
       <span>${uiIcon("file",17)}</span>
-      <div><strong>Lampiran hasil pengumpulan</strong><small>Berkas tetap tersedia untuk dilihat.</small></div>
-      <button type="button" data-open-file="${esc(submission.submitted_file_path)}">↓ Buka</button>
+      <div><strong>${esc(unpackSubmissionFileMeta(submission.response_text||"").meta?.file_name||"Lampiran hasil pengumpulan")}</strong><small>Berkas asli dapat dibuka dari tautan lampiran.</small></div>
+      <button type="button" data-open-file="${esc(submissionFileAccessUrl(submission))}">↓ Buka</button>
     </div>`:"";
 
   const submittedView=submission?`
@@ -4209,6 +4360,7 @@ async function studentTask(){
       })}
       ${submission.external_completion_note?`<p>${esc(submission.external_completion_note)}</p>`:""}
       ${attachmentView}
+      ${renderStudentAutoEvaluation(autoEvaluation,task.max_score,submission,task.type,autoEvaluationMessage)}
       <small class="muted">Terakhir diperbarui: ${date(lastChanged)}</small>
     </div>`:"";
 
@@ -4357,22 +4509,40 @@ async function teacherReview(){
     .eq("assignment_id",state.reviewAssignmentId)
     .order("submitted_at",{ascending:false}));
 
-  const criteria=await query(sb.from("rubric_criteria")
-    .select("*").eq("assignment_id",state.reviewAssignmentId)
-    .order("criterion_order"));
+  const criteria=selectedAssignment.type==="quiz"
+    ?[]
+    :await query(sb.from("rubric_criteria")
+      .select("*").eq("assignment_id",state.reviewAssignmentId)
+      .order("criterion_order"));
 
   const selected=submissions.find(x=>x.id===state.selectedSubmissionId);
+  if(selected?.submitted_file_path){
+    await refreshStudentSubmissionFileAccess(selected);
+  }
   const rubricScores=selected?await query(sb.from("submission_rubric_scores")
     .select("criterion_id,score").eq("submission_id",selected.id)):[];
   const scoreMap=Object.fromEntries(rubricScores.map(x=>[x.criterion_id,Number(x.score)]));
   const existingGrade=selected?gradeRows(selected.submission_grades)[0]:null;
   const existingFeedback=unpackGradeFeedback(existingGrade?.feedback);
-  const quizDetails=selected&&selectedAssignment.type==="quiz"
-    ?await loadQuizEvaluationDetails(selectedAssignment.id)
-    :{questions:[],keysByQuestion:{},optionsByQuestion:{}};
-  const autoEvaluation=selected
-    ?buildAutomaticEvaluation(selectedAssignment,selected,criteria,quizDetails)
-    :null;
+  // Jawaban kuis sudah menyimpan snapshot teks soal dan opsi yang dipilih.
+  // Evaluasi/kunci diambil lewat RPC aman, bukan query kunci dari browser guru.
+  const quizDetails={questions:[],keysByQuestion:{},optionsByQuestion:{}};
+  let autoEvaluation=null;
+  let autoEvaluationMessage="";
+  if(selected){
+    if(selectedAssignment.type==="quiz"){
+      try{
+        const result=await loadQuizEvaluationForSubmission(selected.id);
+        autoEvaluation=result.evaluation;
+        autoEvaluationMessage=result.message;
+      }catch(error){
+        console.warn("Evaluasi kuis otomatis belum dapat dimuat:",error);
+        autoEvaluationMessage="Evaluasi otomatis belum dapat diambil. Periksa fungsi kantora_quiz_evaluation di Supabase.";
+      }
+    }else{
+      autoEvaluation=buildAutomaticEvaluation(selectedAssignment,selected,criteria);
+    }
+  }
 
   const totalRubricPoints=criteria.reduce((sum,c)=>sum+Number(c.max_points||0),0);
   const earnedRubricPoints=criteria.reduce((sum,c)=>sum+
@@ -4380,17 +4550,31 @@ async function teacherReview(){
   const autoScoreFromRubric=criteria.length&&totalRubricPoints>0
     ?Math.round((earnedRubricPoints/totalRubricPoints)*maxScore*100)/100
     :"";
-  const initialScore=existingGrade?.score??(
-    rubricScores.length?autoScoreFromRubric:(autoEvaluation?.score??"")
-  );
+  const initialScore=selectedAssignment.type==="quiz"
+    ?(existingGrade?.is_published
+      ?existingGrade.score
+      :autoEvaluation?.score??existingGrade?.score??"")
+    :existingGrade?.score??(
+      rubricScores.length?autoScoreFromRubric:(autoEvaluation?.score??"")
+    );
   const feedbackText=existingFeedback.text||autoEvaluation?.feedback||"";
 
   // Gabungkan data evaluasi tersimpan, hasil hitung otomatis, dan semua kriteria
   // agar setiap komponen dapat diedit pada satu rekap yang terhubung.
-  const sourceAnalysis=existingFeedback.analysis||autoEvaluation?.analysis||{};
-  const reviewItems=Array.isArray(sourceAnalysis.items)
+  const sourceAnalysis=selectedAssignment.type==="quiz"&&!existingGrade?.is_published
+    ?(autoEvaluation?.analysis||existingFeedback.analysis||{})
+    :(existingFeedback.analysis||autoEvaluation?.analysis||{});
+  let reviewItems=Array.isArray(sourceAnalysis.items)
     ?sourceAnalysis.items.map(item=>({...item}))
     :[];
+  if(selectedAssignment.type==="quiz"){
+    const currentQuestionIds=new Set((autoEvaluation?.analysis?.items||[])
+      .filter(item=>item.kind==="question").map(item=>String(item.id)));
+    reviewItems=reviewItems.filter(item=>
+      item.kind==="indicator"||
+      (item.kind==="question"&&(!currentQuestionIds.size||currentQuestionIds.has(String(item.id))))
+    );
+  }
 
   for(const autoItem of (autoEvaluation?.analysis?.items||[])){
     const exists=reviewItems.some(item=>
@@ -4593,11 +4777,12 @@ async function teacherReview(){
             ${selected.external_completion_note?`<p>${esc(selected.external_completion_note)}</p>`:""}
             <small class="muted">Dikumpulkan: ${date(selected.submitted_at)}</small>
             ${selected.submitted_file_path?`
-              <button class="text-link" data-open-file="${esc(selected.submitted_file_path)}">${uiIcon("download",14)} Buka Berkas Hasil</button>`:""}
+              <button class="text-link" data-open-file="${esc(submissionFileAccessUrl(selected))}">${uiIcon("download",14)} Buka Berkas Hasil</button>`:""}
           </div>
-          ${autoEvaluation?`<div class="notice info">Sistem menyiapkan penilaian awal sebagai acuan. Guru dapat mengubah semua skor, nama komponen, keterangan, indikator, serta kategori kekuatan dan area perbaikan sebelum menyimpan.</div>`:`<div class="notice info">Belum ada nilai otomatis yang dapat digunakan. Guru tetap dapat mengisi atau mengubah seluruh komponen rekap secara manual.</div>`}
-          <form id="gradeForm" data-max-score="${maxScore}" style="margin-top:18px">
+          ${autoEvaluation?`<div class="notice info">${selectedAssignment.type==="quiz"?"Nilai kuis dihitung otomatis dari kunci jawaban yang disimpan guru.":"Sistem menyiapkan penilaian otomatis awal berdasarkan jawaban teks dan isi lampiran yang berhasil diekstrak."} Guru dapat meninjau atau menyesuaikan hasil sebelum menyimpan dan memublikasikan nilai.</div>`:`<div class="notice info">${esc(autoEvaluationMessage||"Belum ada nilai otomatis yang dapat digunakan.")} Guru tetap dapat melakukan penilaian manual jika diperlukan.</div>`}
+          <form id="gradeForm" data-max-score="${maxScore}" data-assignment-type="${esc(selectedAssignment.type||"")}" style="margin-top:18px">
             <input type="hidden" name="submission_id" value="${selected.id}">
+            <input type="hidden" name="auto_score" value="${initialScore!==""?esc(initialScore):autoEvaluation?esc(autoEvaluation.score):""}">
             <input type="hidden" name="auto_analysis" value="${esc(encodeURIComponent(JSON.stringify(reviewAnalysis)))}">
 
             <section class="review-recap-editor">
@@ -4609,7 +4794,7 @@ async function teacherReview(){
                     <input id="reviewFinalScore" name="score" type="number" min="0" max="${maxScore}" step="0.01" value="${initialScore}" required>
                     <span>/ ${maxScore}</span>
                   </div>
-                  <small>Guru dapat mengubah nilai akhir secara manual.</small>
+                  <small>${selectedAssignment.type==="quiz"&&autoEvaluation?"Nilai sudah dihitung otomatis dari kunci jawaban guru. Guru cukup meninjau lalu menyimpan atau memublikasikan.":"Guru dapat meninjau atau mengubah nilai akhir secara manual."}</small>
                 </div>
                 <div class="review-score-card">
                   <span>Capaian</span>
@@ -5152,7 +5337,7 @@ async function studentResults(){
     query(sb.from("assignments").select("id,title,max_score,class_id,type,created_at,due_at,description,status")
       .in("class_id",ids).in("status",["published","completed"]).order("created_at",{ascending:true})),
     query(sb.from("submissions")
-      .select("id,assignment_id,submitted_at,response_text,external_completion_note,submission_grades(score,feedback,is_published,published_at),assignments(id,title,max_score,class_id,type,created_at,description,due_at,status)")
+      .select("id,assignment_id,submitted_at,response_text,external_completion_note,submitted_file_path,submission_grades(score,feedback,is_published,published_at),assignments(id,title,max_score,class_id,type,created_at,description,due_at,status)")
       .eq("student_id",state.session.user.id).order("submitted_at",{ascending:false}))
   ]);
   const validRows=rows.filter(row=>row.assignments?.id&&!isPendingDeletion("submission",row.id));
@@ -5211,13 +5396,41 @@ async function studentResults(){
     </section>`;
   if(selectedAssignment){
     const submission=selected.rows.find(row=>row.assignment_id===selectedAssignment.id)||null;
+    if(submission?.submitted_file_path){
+      await refreshStudentSubmissionFileAccess(submission);
+    }
     const grade=submission?publishedGradeFor(submission):null;
     const parsedGrade=grade?unpackGradeFeedback(grade.feedback):{text:"",analysis:null};
-    const analysisItems=submission?submissionAnalysisItems(submission,details):[];
     const maxScore=Number(selectedAssignment.max_score||100);
-    const normalized=grade?Number(grade.score)/maxScore*100:null;
+    const assignmentCriteria=(details.criteria||[]).filter(criterion=>criterion.assignment_id===selectedAssignment.id);
+    let autoEvaluation=null;
+    let autoEvaluationMessage="";
+    if(submission&&!grade){
+      if(selectedAssignment.type==="quiz"){
+        try{
+          const result=await loadStudentQuizEvaluation(submission.id);
+          autoEvaluation=result.evaluation;
+          autoEvaluationMessage=result.message;
+        }catch(error){
+          console.warn("Evaluasi kuis pada dashboard siswa belum dapat dimuat:",error);
+          autoEvaluationMessage="Evaluasi kuis belum dapat dimuat dari Supabase. Pastikan SQL patch KANTORA sudah dijalankan.";
+        }
+      }else{
+        autoEvaluation=buildAutomaticEvaluation(selectedAssignment,submission,assignmentCriteria);
+      }
+    }
+    const analysisItems=grade
+      ?submissionAnalysisItems(submission,details)
+      :(autoEvaluation?.analysis?.items||[]).map(item=>({
+        ...item,
+        assignment_id:selectedAssignment.id,
+        assignment_title:selectedAssignment.title,
+        assignment_type:selectedAssignment.type
+      }));
+    const normalized=grade?Number(grade.score)/maxScore*100:
+      autoEvaluation?Number(autoEvaluation.score)/maxScore*100:null;
     const meta=unpackAssignmentDescription(selectedAssignment.description||"").meta;
-    const feedback=parsedGrade.text||"Guru belum menambahkan umpan balik tertulis.";
+    const feedback=parsedGrade.text||autoEvaluation?.feedback||autoEvaluationMessage||"Guru belum menambahkan umpan balik tertulis.";
     return `${header("Performance Dashboard",`Rincian hasil evaluasi untuk ${selected.name}.`, `<button type="button" class="btn btn-outline btn-small" data-task="${selectedAssignment.id}">Buka Detail Tugas</button>`)}
       ${taskFilter}
       <section class="panel report-selected-heading">
@@ -5225,9 +5438,9 @@ async function studentResults(){
         ${grade?badge("graded"):submission?badge("submitted"):'<span class="pending-label">Belum mengumpulkan</span>'}
       </section>
       <div class="stats-grid report-metrics">
-        ${stat("Nilai Akhir",grade?`${grade.score}/${maxScore}`:"—","Skor yang dipublikasikan",uiIcon("chart",18))}
+        ${stat(grade?"Nilai Akhir":autoEvaluation?"Nilai Otomatis":"Nilai Akhir",grade?`${grade.score}/${maxScore}`:autoEvaluation?`${Number(autoEvaluation.score).toLocaleString("id-ID",{maximumFractionDigits:2})}/${maxScore}`:"—",grade?"Skor yang dipublikasikan":autoEvaluation?"Skor evaluasi otomatis sementara":"Skor belum tersedia",uiIcon("chart",18))}
         ${stat("Kategori Capaian",competencyLabel(normalized),"Berdasarkan nilai ternormalisasi",uiIcon("graduation",18))}
-        ${stat("Status",grade?"Sudah dinilai":submission?"Menunggu penilaian":"Belum dikumpulkan",grade?"Nilai dapat dilihat": "Status pekerjaan",uiIcon("check",18))}
+        ${stat("Status",grade?"Sudah dinilai":autoEvaluation?"Evaluasi otomatis":submission?"Menunggu penilaian":"Belum dikumpulkan",grade?"Nilai akhir guru":autoEvaluation?"Menunggu evaluasi mandiri guru":"Status pekerjaan",uiIcon("check",18))}
         ${stat("Tanggal Pengumpulan",submission?date(submission.submitted_at):"—","Riwayat pekerjaan",uiIcon("clock",18))}
       </div>
       <div class="report-two-column">
@@ -5237,20 +5450,21 @@ async function studentResults(){
         </section>
         <section class="panel">
           <div class="panel-heading"><div><h3>Ringkasan Penilaian</h3><p>Hasil akhir yang telah dipublikasikan oleh guru.</p></div></div>
-          ${grade?`<div class="result-score-hero"><strong>${Math.round(normalized)}%</strong><span>${competencyLabel(normalized)}</span></div><p class="report-intro">Sistem merangkum skor dari kriteria rubrik atau hasil kuis yang tersimpan. Nilai akhir mengikuti penilaian guru yang dipublikasikan. Kategori ringkas: 90–100 Sangat Baik, 80–89 Baik, 70–79 Cukup, dan di bawah 70 Perlu Penguatan.</p>`:`<p class="analysis-empty">${submission?"Pengumpulan sudah diterima. Hasil evaluasi akan muncul setelah guru menyimpan dan memublikasikan nilai.":"Kamu belum mengumpulkan tugas ini."}</p>`}
+          ${grade?`<div class="result-score-hero"><strong>${Math.round(normalized)}%</strong><span>${competencyLabel(normalized)}</span></div><p class="report-intro">Sistem merangkum skor dari kriteria rubrik atau hasil kuis yang tersimpan. Nilai akhir mengikuti penilaian guru yang dipublikasikan. Kategori ringkas: 90–100 Sangat Baik, 80–89 Baik, 70–79 Cukup, dan di bawah 70 Perlu Penguatan.</p>`:autoEvaluation?`<div class="result-score-hero"><strong>${Math.round(normalized)}%</strong><span>Evaluasi otomatis awal · ${competencyLabel(normalized)}</span></div><div class="notice info">Hasil ini dihitung otomatis dari jawaban dan isi lampiran yang berhasil dibaca. Nilai serta umpan balik dapat berubah setelah guru melakukan evaluasi mandiri dan memublikasikan penilaian akhir.</div>`:`<p class="analysis-empty">${submission?(autoEvaluationMessage||"Pengumpulan sudah diterima. Evaluasi otomatis belum dapat dihitung; guru tetap dapat menilai secara manual."):"Kamu belum mengumpulkan tugas ini."}</p>`}
         </section>
       </div>
       <section class="panel">
         <div class="panel-heading"><div><h3>Grafik Capaian per Kriteria</h3><p>Persentase capaian setiap kriteria rubrik atau soal pada tugas ini.</p></div></div>
-        ${renderBarChart(analysisItems.map(item=>({label:item.name,value:Number(item.percent)||0,detail:item.kind==="question"?"Hasil soal":"Capaian rubrik"})),"Grafik akan muncul setelah guru memublikasikan rincian penilaian.")}
+        ${renderBarChart(analysisItems.map(item=>({label:item.name,value:Number(item.percent)||0,detail:item.kind==="question"?"Hasil soal":"Capaian rubrik"})),autoEvaluation?"Belum ada rincian kriteria untuk evaluasi otomatis ini.":"Grafik akan muncul setelah guru memublikasikan rincian penilaian.")}
       </section>
       <section class="panel">
         <div class="panel-heading"><div><h3>Kekuatan dan Area yang Perlu Ditingkatkan</h3><p>Ditampilkan dari skor kriteria rubrik dan/atau analisis soal.</p></div></div>
-        ${renderAnalysisItems(analysisItems,grade?"Rincian kriteria dan soal belum tersedia pada penilaian ini.":"Analisis akan muncul setelah hasil penilaian dipublikasikan.")}
+        ${renderAnalysisItems(analysisItems,grade?"Rincian kriteria dan soal belum tersedia pada penilaian ini.":autoEvaluation?"Rincian kriteria otomatis belum tersedia pada penilaian ini.":"Analisis akan muncul setelah hasil penilaian dipublikasikan.")}
       </section>
       <section class="panel">
-        <div class="panel-heading"><div><h3>Feedback Guru</h3><p>Catatan perbaikan untuk pekerjaan ini.</p></div></div>
+        <div class="panel-heading"><div><h3>${autoEvaluation&&!grade?"Umpan Balik Otomatis":"Feedback Guru"}</h3><p>${autoEvaluation&&!grade?"Catatan sementara dari evaluasi otomatis; guru masih dapat mengubahnya.":"Catatan perbaikan untuk pekerjaan ini."}</p></div></div>
         <div class="result-feedback">${esc(feedback)}</div>
+        ${autoEvaluation?'<small class="muted">Catatan: hasil ini masih berupa evaluasi otomatis awal dan dapat berubah setelah penilaian mandiri guru.</small>':""}
       </section>`;
   }
   const publishedRows=selected.rows.filter(row=>publishedGradeFor(row));
@@ -5559,7 +5773,9 @@ async function openAssignmentEditor(id){
       id:q.id,
       text:q.question_text,
       options:options.map(o=>o.option_text),
-      correct:Math.max(0,options.findIndex(o=>o.id===key?.correct_option_id)),
+      correct:key?.correct_option_id
+        ?options.findIndex(o=>o.id===key.correct_option_id)
+        :-1,
       points:q.points||10
     });
   }
@@ -5572,6 +5788,103 @@ async function openAssignmentEditor(id){
   await render();
 }
 
+function collectQuizQuestionPayload(form){
+  return state.quizDraft.map((question,index)=>{
+    const text=String(form.querySelector(`[data-q-text="${index}"]`)?.value??question.text??"").trim();
+    const options=(question.options||[]).map((option,optionIndex)=>
+      String(form.querySelector(`[data-q-option="${index}-${optionIndex}"]`)?.value??option??"").trim()
+    );
+    const correctField=form.querySelector(`[data-q-correct="${index}"]`);
+    const correctValue=correctField?correctField.value:(Number(question.correct)>=0?String(question.correct):"");
+    const correct=correctValue===""?-1:Number(correctValue);
+    const points=Number(form.querySelector(`[data-q-points="${index}"]`)?.value??question.points??10);
+
+    if(!text)throw new Error(`Isi pertanyaan kuis nomor ${index+1}.`);
+    if(options.length<2||options.some(option=>!option)){
+      throw new Error(`Lengkapi minimal dua pilihan jawaban pada soal ${index+1}.`);
+    }
+    if(!Number.isInteger(correct)||correct<0||correct>=options.length){
+      throw new Error(`Pilih kunci jawaban yang benar untuk soal ${index+1}.`);
+    }
+    if(!Number.isFinite(points)||points<=0){
+      throw new Error(`Poin soal ${index+1} harus lebih dari 0.`);
+    }
+    return {
+      id:question.id||null,
+      text,
+      options,
+      correct,
+      points
+    };
+  });
+}
+
+async function updateExistingAssignment(form,payload,rubricRows,files,reopened){
+  const editingId=String(state.editingAssignmentId||"");
+  if(!editingId)throw new Error("ID penugasan yang akan diperbarui tidak tersedia.");
+
+  const questionPayload=payload.type==="quiz"?collectQuizQuestionPayload(form):[];
+  if(payload.type==="quiz"&&!questionPayload.length){
+    throw new Error("Tambahkan minimal satu pertanyaan kuis.");
+  }
+
+  const uploadedPaths=[];
+  const fileMetadata=[];
+  let committed=false;
+  try{
+    // Upload lampiran lebih dahulu. Jika RPC gagal, berkas baru dibersihkan
+    // dan metadata penugasan lama tidak berubah.
+    for(const file of files){
+      const safeName=file.name.replace(/[^a-zA-Z0-9._-]/g,"_");
+      const storagePath=`assignments/${editingId}/${crypto.randomUUID()}-${safeName}`;
+      await uploadFile(file,storagePath);
+      uploadedPaths.push(storagePath);
+      fileMetadata.push({
+        file_name:file.name,
+        storage_path:storagePath,
+        mime_type:file.type||"",
+        file_size:file.size
+      });
+    }
+
+    const result=await query(sb.rpc("kantora_update_assignment",{
+      p_assignment_id:editingId,
+      p_assignment:payload,
+      p_questions:questionPayload,
+      p_rubrics:payload.type==="quiz"?[]:rubricRows,
+      p_files:fileMetadata,
+      p_reopen:Boolean(reopened)
+    }));
+    if(!result||result.status!=="ok"){
+      throw new Error(result?.message||"Supabase tidak mengonfirmasi pembaruan penugasan.");
+    }
+    committed=true;
+  }catch(error){
+    // Hapus upload hanya bila Supabase mengembalikan error database yang
+    // memastikan transaksi ditolak. Pada error jaringan ambigu, jangan
+    // menghapus objek yang mungkin sudah tercatat oleh transaksi di server.
+    if(!committed&&uploadedPaths.length&&error?.code){
+      await removeStoragePaths(uploadedPaths);
+    }
+    const detail=String(error?.message||error||"Kesalahan tidak diketahui");
+    if(/kantora_update_assignment|function .* does not exist|schema cache/i.test(detail)){
+      throw new Error("Fungsi pembaruan penugasan belum tersedia. Jalankan patch tambahan KANTORA_ASSIGNMENT_QUIZ_PATCH.sql di Supabase SQL Editor, lalu coba simpan kembali.");
+    }
+    throw new Error(`Perubahan penugasan belum tersimpan. ${detail}`);
+  }
+
+  state.showAssignmentForm=false;
+  state.quizDraft=[];
+  state.assignmentType="case";
+  state.editingAssignmentId="";
+  state.editingAssignment=null;
+  clearAssignmentDraft();
+  notify(reopened
+    ?"Tenggat berhasil diperpanjang dan penugasan dibuka kembali untuk siswa."
+    :"Perubahan penugasan berhasil disimpan.");
+  await render();
+}
+
 async function createAssignment(form){
   const data=new FormData(form);
   const type=String(data.get("type"));
@@ -5580,7 +5893,8 @@ async function createAssignment(form){
   const retainedFiles=(state.editingAssignment?.files||[])
     .filter(f=>!isPendingDeletion("assignment_file",f.id)).length;
 
-  if(type==="quiz"&&!state.quizDraft.length){
+  const questionPayload=type==="quiz"?collectQuizQuestionPayload(form):[];
+  if(type==="quiz"&&!questionPayload.length){
     throw new Error("Tambahkan minimal satu pertanyaan kuis.");
   }
   if(retainedFiles+files.length>5){
@@ -5590,8 +5904,16 @@ async function createAssignment(form){
     throw new Error("Ukuran setiap berkas maksimal 10 MB.");
   }
 
-  const dueAt=data.get("due_at")?new Date(data.get("due_at")).toISOString():null;
+  const dueRaw=String(data.get("due_at")||"").trim();
+  const dueDate=dueRaw?new Date(dueRaw):null;
+  if(dueDate&&Number.isNaN(dueDate.getTime()))throw new Error("Format tenggat tidak valid.");
+  const dueAt=dueDate?dueDate.toISOString():null;
   const maxScore=Number(data.get("max_score")||100);
+  if(!Number.isFinite(maxScore)||maxScore<=0||maxScore>1000)throw new Error("Nilai maksimum harus lebih dari 0 dan tidak lebih dari 1000.");
+  const title=String(data.get("title")||"").trim();
+  const classId=String(data.get("class_id")||"").trim();
+  if(!title)throw new Error("Judul penugasan wajib diisi.");
+  if(!classId)throw new Error("Pilih kelas tujuan penugasan.");
   const visibleDescription=String(data.get("description")||"").trim();
   const objectives=String(data.get("learning_objectives")||"").trim();
   const indicators=String(data.get("learning_indicators")||"").trim();
@@ -5604,8 +5926,8 @@ async function createAssignment(form){
   }
   if(alertMessage.length>500)throw new Error("Pesan alert maksimal 500 karakter.");
   const payload={
-    class_id:data.get("class_id"),
-    title:String(data.get("title")).trim(),
+    class_id:classId,
+    title,
     type,
     description:packAssignmentDescription(visibleDescription,{objectives,indicators}),
     alert_title:data.get("alert_title")||data.get("title"),
@@ -5618,77 +5940,52 @@ async function createAssignment(form){
     submission_mode:type==="external"?(data.get("submission_mode")||"text"):"text"
   };
 
-  let assignmentId;
-  let reopened=false;
   if(editingId){
     const currentStatus=state.editingAssignment?.status;
-    reopened=currentStatus==="completed"&&dueAt&&new Date(dueAt).getTime()>Date.now();
-    await query(sb.from("assignments").update({
-      ...payload,
-      ...(reopened?{status:"published"}:{})
-    }).eq("id",editingId).eq("teacher_id",state.session.user.id));
-    assignmentId=editingId;
-
-    const oldQuestions=await query(sb.from("quiz_questions").select("id").eq("assignment_id",assignmentId));
-    const oldQuestionIds=oldQuestions.map(q=>q.id);
-    if(oldQuestionIds.length){
-      await query(sb.from("quiz_answer_keys").delete().in("question_id",oldQuestionIds));
-      await query(sb.from("quiz_options").delete().in("question_id",oldQuestionIds));
-      await query(sb.from("quiz_questions").delete().in("id",oldQuestionIds));
-    }
-    const oldCriteria=await query(sb.from("rubric_criteria").select("id").eq("assignment_id",assignmentId));
-    const oldCriterionIds=oldCriteria.map(x=>x.id);
-    if(oldCriterionIds.length){
-      await query(sb.from("submission_rubric_scores").delete().in("criterion_id",oldCriterionIds));
-      await query(sb.from("rubric_criteria").delete().in("id",oldCriterionIds));
-    }
-  }else{
-    const created=await query(sb.rpc("kantora_create_assignment",{
-      p_assignment:payload
-    }));
-    assignmentId=typeof created==="string"
-      ?created
-      :Array.isArray(created)
-        ?(created[0]?.id||created[0])
-        :(created?.id||created);
-    if(!assignmentId)throw new Error("Supabase tidak mengembalikan ID penugasan yang baru dibuat. Periksa fungsi kantora_create_assignment pada SQL.");
+    const reopened=currentStatus==="completed"&&dueDate&&dueDate.getTime()>Date.now();
+    await updateExistingAssignment(form,payload,rubricRows,files,reopened);
+    return;
   }
 
+  let assignmentId;
+  const created=await query(sb.rpc("kantora_create_assignment",{
+    p_assignment:payload
+  }));
+  assignmentId=typeof created==="string"
+    ?created
+    :Array.isArray(created)
+      ?(created[0]?.id||created[0])
+      :(created?.id||created);
+  if(!assignmentId)throw new Error("Supabase tidak mengembalikan ID penugasan yang baru dibuat. Periksa fungsi kantora_create_assignment pada SQL.");
+
   if(type==="quiz"){
-    for(let i=0;i<state.quizDraft.length;i++){
-      const q=state.quizDraft[i];
-      const text=form.querySelector(`[data-q-text="${i}"]`)?.value?.trim();
-      const options=q.options.map((_,j)=>
-        form.querySelector(`[data-q-option="${i}-${j}"]`)?.value?.trim()
-      );
-      const correct=Number(form.querySelector(`[data-q-correct="${i}"]`)?.value||0);
-      const points=Number(form.querySelector(`[data-q-points="${i}"]`)?.value||10);
-
-      if(!text||options.some(x=>!x)) throw new Error("Lengkapi seluruh pertanyaan dan pilihan jawaban.");
-
+    for(let i=0;i<questionPayload.length;i++){
+      const q=questionPayload[i];
       const question=await query(sb.from("quiz_questions")
         .insert({
           assignment_id:assignmentId,
-          question_text:text,
+          question_text:q.text,
           question_order:i+1,
-          points
+          points:q.points
         }).select("id").single());
 
       const inserted=await query(sb.from("quiz_options")
-        .insert(options.map((option,j)=>({
+        .insert(q.options.map((option,j)=>({
           question_id:question.id,
           option_text:option,
           option_order:j+1
         }))).select("id,option_order"));
 
+      const correctOption=inserted.find(x=>Number(x.option_order)===q.correct+1);
+      if(!correctOption)throw new Error(`Kunci jawaban soal ${i+1} gagal disimpan.`);
       await query(sb.from("quiz_answer_keys").insert({
         question_id:question.id,
-        correct_option_id:inserted.find(x=>x.option_order===correct+1).id
+        correct_option_id:correctOption.id
       }));
     }
   }
 
-  if(rubricRows.length){
+  if(type!=="quiz"&&rubricRows.length){
     await query(sb.from("rubric_criteria").insert(rubricRows.map(row=>({
       assignment_id:assignmentId,
       criterion_name:row.criterion_name,
@@ -5878,7 +6175,7 @@ async function createSubmission(form){
   await ensureSubmissionOpen(assignmentId);
 
   const existing=await query(sb.from("submissions")
-    .select("id,submitted_file_path")
+    .select("id,submitted_file_path,response_text")
     .eq("assignment_id",assignmentId)
     .eq("student_id",state.session.user.id)
     .maybeSingle());
@@ -5892,34 +6189,75 @@ async function createSubmission(form){
   const oldPath=existing?.submitted_file_path||null;
   let newPath=oldPath;
   let uploadedPath=null;
+  let fileMeta=unpackSubmissionFileMeta(existing?.response_text||"").meta||{};
 
   if(file instanceof File&&file.size){
     const safeName=file.name.replace(/[^a-zA-Z0-9._-]/g,"_");
     newPath=`submissions/${state.session.user.id}/${assignmentId}/${crypto.randomUUID()}-${safeName}`;
+
+    // Ekstrak isi dokumen sebelum disimpan agar lampiran ikut menjadi sumber evaluasi.
+    const extraction=await extractUploadedFileText(file);
     await uploadFile(file,newPath);
     uploadedPath=newPath;
+
+    fileMeta={
+      file_name:file.name,
+      mime_type:file.type||"",
+      file_size:file.size,
+      extracted_text:extraction.text||"",
+      extraction_status:extraction.status,
+      extraction_message:extraction.message||"",
+      signed_url:"",
+      signed_url_expires_at:""
+    };
   }
 
-  const now=new Date().toISOString();
+  let responseText=packSubmissionFileMeta(data.get("response_text")||"",fileMeta);
   const payload={
     assignment_id:assignmentId,
     student_id:state.session.user.id,
-    response_text:data.get("response_text")||null,
+    response_text:responseText,
     submitted_file_path:newPath,
     external_completion_note:data.get("external_completion_note")||null,
     status:"submitted",
-    submitted_at:now
+    submitted_at:new Date().toISOString()
   };
 
   try{
+    let savedSubmissionId=existing?.id||"";
     if(existing){
       await updateSubmissionRecord(existing.id,payload);
       if(uploadedPath&&oldPath)await removeStoragePaths([oldPath]);
-      notify("Pengumpulan diperbarui pada data yang sama.");
     }else{
       await insertSubmissionRecord(payload);
-      notify("Pekerjaan berhasil dikumpulkan.");
+      const created=await query(sb.from("submissions")
+        .select("id").eq("assignment_id",assignmentId)
+        .eq("student_id",state.session.user.id).maybeSingle());
+      savedSubmissionId=created?.id||"";
     }
+
+    // Buat signed URL setelah baris pengumpulan tersimpan agar policy Storage
+    // yang memeriksa relasi submission juga dapat memvalidasi akses lampiran.
+    if(uploadedPath&&savedSubmissionId){
+      try{
+        const {data:signedData,error:signedError}=await sb.storage
+          .from("kantora-private").createSignedUrl(newPath,604800);
+        if(!signedError&&signedData?.signedUrl){
+          fileMeta.signed_url=signedData.signedUrl;
+          fileMeta.signed_url_expires_at=new Date(Date.now()+604800000).toISOString();
+          responseText=packSubmissionFileMeta(data.get("response_text")||"",fileMeta);
+          await updateSubmissionRecord(savedSubmissionId,{response_text:responseText});
+        }else if(signedError){
+          console.warn("Tautan akses guru untuk lampiran belum dapat dibuat:",signedError.message);
+        }
+      }catch(error){
+        console.warn("Tautan akses guru untuk lampiran belum dapat dibuat:",error);
+      }
+    }
+
+    notify(existing
+      ?"Pengumpulan diperbarui. Evaluasi otomatis awal tersedia pada halaman tugas."
+      :"Pekerjaan berhasil dikumpulkan. Evaluasi otomatis awal langsung tersedia pada halaman tugas.");
   }catch(error){
     if(uploadedPath)await removeStoragePaths([uploadedPath]);
     throw error;
@@ -5977,7 +6315,7 @@ async function submitQuiz(form){
       status:"submitted",
       submitted_at:new Date().toISOString()
     });
-    notify("Jawaban kuis diperbarui pada pengumpulan yang sama.");
+    notify("Jawaban kuis diperbarui. Evaluasi otomatis awal langsung tersedia pada halaman tugas.");
   }else{
     // RPC lama tetap dipakai untuk proses kuis pertama kali; snapshot jawaban disimpan
     // pada baris submissions agar perubahan berikutnya memperbarui baris yang sama.
@@ -6007,7 +6345,7 @@ async function submitQuiz(form){
         submitted_at:new Date().toISOString()
       });
     }
-    notify("Jawaban kuis berhasil dikumpulkan.");
+    notify("Jawaban kuis berhasil dikumpulkan. Evaluasi otomatis awal langsung tersedia pada halaman tugas.");
   }
 
   go("task",assignmentId);
@@ -6115,7 +6453,10 @@ function updateGradeLivePreview(form,changedTarget=null){
 async function saveGrade(form,publish){
   const data=new FormData(form);
   const submissionId=data.get("submission_id");
-  const score=Number(data.get("score"));
+  const enteredScore=String(data.get("score")??"").trim();
+  const automaticScore=String(data.get("auto_score")??"").trim();
+  const score=enteredScore!==""?Number(enteredScore)
+    :automaticScore!==""?Number(automaticScore):NaN;
   const feedback=data.get("feedback")||"";
   const maxScore=Number(form.dataset.maxScore||100);
   if(!Number.isFinite(score)||score<0||score>maxScore){
@@ -6270,6 +6611,273 @@ async function saveProfile(form){
    FILE ACCESS
 ===================================================== */
 
+const FILE_PARSER_MODULES={};
+
+async function loadFileParserModule(key,url){
+  if(!FILE_PARSER_MODULES[key]){
+    FILE_PARSER_MODULES[key]=import(url).catch(error=>{
+      delete FILE_PARSER_MODULES[key];
+      throw error;
+    });
+  }
+  return FILE_PARSER_MODULES[key];
+}
+
+function cleanExtractedFileText(value){
+  return String(value||"")
+    .replace(/\u0000/g," ")
+    .replace(/\r/g,"\n")
+    .replace(/[ \t]+/g," ")
+    .replace(/\n{3,}/g,"\n\n")
+    .trim()
+    .slice(0,120000);
+}
+
+async function createSubmissionOcrWorker(){
+  const module=await loadFileParserModule("tesseract","https://esm.sh/tesseract.js@5.1.1?bundle");
+  const createWorker=module.createWorker||module.default?.createWorker;
+  if(!createWorker)throw new Error("Mesin OCR tidak tersedia.");
+  try{return await createWorker("ind+eng");}
+  catch(_){return await createWorker("eng");}
+}
+
+async function extractUploadedFileText(file){
+  const name=String(file?.name||"").toLowerCase();
+  const mime=String(file?.type||"").toLowerCase();
+  const mimeExtensions={
+    "application/pdf":"pdf",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document":"docx",
+    "application/vnd.oasis.opendocument.text":"odt",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":"xlsx",
+    "application/vnd.ms-excel":"xls",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation":"pptx",
+    "text/plain":"txt",
+    "text/markdown":"md",
+    "text/csv":"csv",
+    "text/tab-separated-values":"tsv",
+    "application/rtf":"rtf",
+    "text/rtf":"rtf"
+  };
+  const filenameExtension=name.includes(".")?name.split(".").pop():"";
+  const supportedExtensions=new Set([
+    "pdf","docx","odt","xlsx","xls","xlsm","ods","pptx",
+    "txt","md","csv","tsv","json","xml","html","htm","rtf",
+    "png","jpg","jpeg","webp","bmp","tif","tiff"
+  ]);
+  const extension=supportedExtensions.has(filenameExtension)
+    ?filenameExtension
+    :(mimeExtensions[mime]||filenameExtension||"");
+  const supportedText=["txt","md","csv","tsv","json","xml","html","htm","rtf"];
+  try{
+    let text="";
+    if(supportedText.includes(extension)){
+      text=await file.text();
+      if(extension==="html"||extension==="htm"||extension==="xml"){
+        const doc=new DOMParser().parseFromString(text,"text/html");
+        text=doc.body?.textContent||doc.documentElement?.textContent||text;
+      }else if(extension==="rtf"){
+        text=text.replace(/\\'[0-9a-f]{2}/gi," ")
+          .replace(/\\[a-z]+-?\d* ?/gi," ")
+          .replace(/[{}]/g," ");
+      }
+    }else if(extension==="docx"){
+      const module=await loadFileParserModule("mammoth","https://esm.sh/mammoth@1.8.0?bundle");
+      const mammoth=module.default||module;
+      const result=await mammoth.extractRawText({arrayBuffer:await file.arrayBuffer()});
+      text=result.value||"";
+    }else if(["xlsx","xls","xlsm","ods"].includes(extension)){
+      const module=await loadFileParserModule("xlsx","https://esm.sh/xlsx@0.18.5");
+      const XLSX=module.default||module;
+      const workbook=XLSX.read(await file.arrayBuffer(),{type:"array"});
+      text=workbook.SheetNames.slice(0,30).map(sheetName=>
+        `Lembar: ${sheetName}\n${XLSX.utils.sheet_to_csv(workbook.Sheets[sheetName])}`
+      ).join("\n\n");
+    }else if(extension==="odt"){
+      const module=await loadFileParserModule("jszip","https://esm.sh/jszip@3.10.1");
+      const JSZip=module.default||module;
+      const zip=await JSZip.loadAsync(await file.arrayBuffer());
+      const contentFile=zip.file("content.xml");
+      if(!contentFile)throw new Error("Dokumen ODT tidak memiliki content.xml.");
+      const xml=await contentFile.async("string");
+      const doc=new DOMParser().parseFromString(xml,"application/xml");
+      const paragraphs=[
+        ...doc.getElementsByTagName("text:h"),
+        ...doc.getElementsByTagName("text:p")
+      ];
+      text=paragraphs.map(node=>node.textContent||"").filter(Boolean).join("\n");
+    }else if(extension==="pptx"){
+      const module=await loadFileParserModule("jszip","https://esm.sh/jszip@3.10.1");
+      const JSZip=module.default||module;
+      const zip=await JSZip.loadAsync(await file.arrayBuffer());
+      const slideFiles=Object.keys(zip.files)
+        .filter(path=>/^ppt\/slides\/slide\d+\.xml$/i.test(path))
+        .sort((a,b)=>Number(a.match(/slide(\d+)/i)?.[1]||0)-Number(b.match(/slide(\d+)/i)?.[1]||0));
+      const slides=[];
+      for(const path of slideFiles.slice(0,50)){
+        const xml=await zip.file(path).async("string");
+        const doc=new DOMParser().parseFromString(xml,"application/xml");
+        const words=[...doc.getElementsByTagName("a:t")].map(node=>node.textContent||"").filter(Boolean);
+        slides.push(`Slide ${path.match(/slide(\d+)/i)?.[1]||""}:\n${words.join(" ")}`);
+      }
+      text=slides.join("\n\n");
+    }else if(extension==="pdf"){
+      const module=await loadFileParserModule("pdfjs","https://esm.sh/pdfjs-dist@4.10.38/legacy/build/pdf.mjs");
+      const pdfjs=module.default||module;
+      if(pdfjs.GlobalWorkerOptions){
+        pdfjs.GlobalWorkerOptions.workerSrc="https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/legacy/build/pdf.worker.min.mjs";
+      }
+      const pdf=await pdfjs.getDocument({data:new Uint8Array(await file.arrayBuffer()),useWorkerFetch:false,isEvalSupported:false}).promise;
+      const pageCount=Math.min(pdf.numPages,30);
+      const pages=[];
+      for(let pageNumber=1;pageNumber<=pageCount;pageNumber++){
+        const page=await pdf.getPage(pageNumber);
+        const content=await page.getTextContent();
+        const pageText=content.items.map(item=>item.str||"").filter(Boolean).join(" ");
+        pages.push(pageText);
+      }
+      text=pages.join("\n\n");
+      if(text.trim().length<80){
+        const existingText=text.trim();
+        const worker=await createSubmissionOcrWorker();
+        try{
+          const ocrPages=[];
+          const ocrCount=Math.min(pdf.numPages,15);
+          for(let pageNumber=1;pageNumber<=ocrCount;pageNumber++){
+            const page=await pdf.getPage(pageNumber);
+            const viewport=page.getViewport({scale:1.35});
+            const canvas=document.createElement("canvas");
+            canvas.width=Math.ceil(viewport.width);
+            canvas.height=Math.ceil(viewport.height);
+            const context=canvas.getContext("2d",{willReadFrequently:true});
+            await page.render({canvasContext:context,viewport}).promise;
+            const result=await worker.recognize(canvas);
+            ocrPages.push(result?.data?.text||"");
+            canvas.width=canvas.height=1;
+          }
+          text=[existingText,ocrPages.join("\n\n")].filter(Boolean).join("\n\n");
+        }finally{await worker.terminate();}
+        if(pdf.numPages>15)text+="\n\n[OCR dibatasi sampai 15 halaman pertama.]";
+      }
+      if(pdf.numPages>30)text+="\n\n[Teks ekstraksi dibatasi sampai 30 halaman pertama.]";
+    }else if(file?.type?.startsWith("image/")||["png","jpg","jpeg","webp","bmp","tif","tiff"].includes(extension)){
+      const worker=await createSubmissionOcrWorker();
+      try{
+        const result=await worker.recognize(file);
+        text=result?.data?.text||"";
+      }finally{await worker.terminate();}
+    }else{
+      return {
+        text:"",
+        status:"unsupported",
+        message:"Format berkas ini belum didukung untuk ekstraksi teks otomatis. Guru tetap dapat menilai berkas aslinya."
+      };
+    }
+
+    const cleaned=cleanExtractedFileText(text);
+    return cleaned
+      ?{text:cleaned,status:"extracted",message:""}
+      :{
+        text:"",
+        status:"empty",
+        message:"Teks tidak ditemukan di dalam berkas. Jika dokumen berupa hasil scan, pastikan teks terlihat jelas atau unggah versi yang dapat dibaca."
+      };
+  }catch(error){
+    console.warn("Ekstraksi isi lampiran gagal:",error);
+    return {
+      text:"",
+      status:"error",
+      message:"Isi berkas belum berhasil dibaca otomatis. Guru tetap dapat membuka berkas asli dan menilainya secara manual."
+    };
+  }
+}
+
+async function refreshStudentSubmissionFileAccess(submission){
+  // Normalisasi kompatibel dengan path submission baru maupun data lama.
+  const storagePath=normalizeSubmissionStoragePath(submission?.submitted_file_path||"");
+  if(!submission?.id||!storagePath)return submission;
+  const unpacked=unpackSubmissionFileMeta(submission.response_text||"");
+  const meta={...(unpacked.meta||{})};
+  const expiresAt=meta.signed_url_expires_at?new Date(meta.signed_url_expires_at).getTime():0;
+  let signedUrl=meta.signed_url||"";
+  let changed=false;
+
+  if(!signedUrl||expiresAt<=Date.now()+60*60*1000){
+    try{
+      const data=await createKantoraPrivateSignedUrl(storagePath,604800);
+      if(data?.signedUrl){
+        signedUrl=data.signedUrl;
+        meta.signed_url=signedUrl;
+        meta.signed_url_expires_at=new Date(Date.now()+604800000).toISOString();
+        changed=true;
+      }
+    }catch(error){
+      console.warn("Tautan lampiran belum dapat diperbarui:",error);
+      meta.access_message=String(error?.message||"Akses lampiran belum tersedia.");
+    }
+  }
+
+  const retryableExtraction=["error","empty"];
+  const needsExtraction=!meta.extracted_text&&(
+    !meta.extraction_status||retryableExtraction.includes(meta.extraction_status)
+  );
+  if(needsExtraction&&signedUrl){
+    try{
+      const response=await fetch(signedUrl);
+      if(!response.ok)throw new Error(`Berkas tidak dapat dibaca (${response.status}).`);
+      const blob=await response.blob();
+      const fileName=meta.file_name||storageFileName(storagePath);
+      const file=new File([blob],fileName,{type:blob.type||meta.mime_type||""});
+      const extraction=await extractUploadedFileText(file);
+      meta.file_name=fileName;
+      meta.mime_type=blob.type||meta.mime_type||"";
+      meta.file_size=blob.size||meta.file_size||0;
+      meta.extracted_text=extraction.text||"";
+      meta.extraction_status=extraction.status;
+      meta.extraction_message=extraction.message||"";
+      delete meta.access_message;
+      changed=true;
+    }catch(error){
+      console.warn("Isi lampiran belum dapat diekstrak ulang:",error);
+      meta.extraction_message=String(error?.message||"Berkas belum dapat dibaca ulang.");
+      changed=true;
+    }
+  }
+
+  if(changed){
+    submission.response_text=packSubmissionFileMeta(unpacked.text,meta);
+    try{
+      await updateSubmissionRecord(submission.id,{response_text:submission.response_text});
+    }catch(error){
+      console.warn("Metadata lampiran belum dapat disimpan:",error);
+    }
+  }
+  return submission;
+}
+
+async function createKantoraPrivateSignedUrl(path,expiresIn=300,options={}){
+  const raw=String(path||"").trim();
+  const normalized=normalizeSubmissionStoragePath(raw);
+  const candidates=[...new Set([normalized,raw].filter(Boolean))];
+  if(!candidates.length)throw new Error("Path objek lampiran kosong.");
+
+  let lastError=null;
+  for(const candidate of candidates){
+    const result=await sb.storage.from("kantora-private")
+      .createSignedUrl(candidate,expiresIn,options);
+    if(!result.error&&result.data?.signedUrl)return result.data;
+    lastError=result.error||new Error("Supabase tidak mengembalikan signed URL.");
+  }
+
+  const attempted=candidates.map(x=>`"${x}"`).join(", ");
+  const message=String(lastError?.message||lastError||"Akses Storage gagal.");
+  if(/object not found|not found/i.test(message)){
+    throw new Error(
+      `Supabase tidak menemukan objek atau tidak memberi izin baca pada bucket kantora-private. Path yang diperiksa: ${attempted}. Ini bukan alasan untuk menjalankan ulang SQL secara otomatis; objek dan path harus cocok persis. Detail: ${message}`
+    );
+  }
+  throw lastError;
+}
+
 function storageFileName(path,fallback="dokumen"){
   const last=String(path||"").split("/").pop()||fallback;
   const withoutId=last.replace(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-/i,"");
@@ -6278,6 +6886,10 @@ function storageFileName(path,fallback="dokumen"){
 }
 
 async function openPrivateFile(path,mode="preview",fileName=""){
+  const rawPath=String(path||"").trim();
+  const storagePath=normalizeSubmissionStoragePath(rawPath);
+  if(!storagePath)throw new Error("Path file pengumpulan kosong atau tidak valid.");
+
   let previewWindow=null;
   if(mode!=="download"){
     // Buka tab secara sinkron pada gesture klik agar tidak diblokir browser.
@@ -6285,30 +6897,31 @@ async function openPrivateFile(path,mode="preview",fileName=""){
     if(previewWindow)previewWindow.opener=null;
   }
 
-  const options=mode==="download"?{download:fileName||true}:{};
-  const {data,error}=await sb.storage.from("kantora-private")
-    .createSignedUrl(path,300,options);
+  try{
+    // Buat signed URL baru. Path lama berbentuk URL/prefix bucket
+    // dinormalisasi; path objek baru tetap dipertahankan.
+    const options=mode==="download"?{download:fileName||true}:{};
+    const signedData=await createKantoraPrivateSignedUrl(storagePath,300,options);
 
-  if(error){
+    if(mode==="download"){
+      const link=document.createElement("a");
+      link.href=signedData.signedUrl;
+      link.download=fileName||storageFileName(storagePath);
+      link.rel="noopener";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      return;
+    }
+
+    if(previewWindow&&!previewWindow.closed){
+      previewWindow.location.replace(signedData.signedUrl);
+    }else{
+      window.location.assign(signedData.signedUrl);
+    }
+  }catch(error){
     if(previewWindow&&!previewWindow.closed)previewWindow.close();
     throw error;
-  }
-
-  if(mode==="download"){
-    const link=document.createElement("a");
-    link.href=data.signedUrl;
-    link.download=fileName||storageFileName(path);
-    link.rel="noopener";
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    return;
-  }
-
-  if(previewWindow&&!previewWindow.closed){
-    previewWindow.location.replace(data.signedUrl);
-  }else{
-    window.location.assign(data.signedUrl);
   }
 }
 
@@ -6520,7 +7133,7 @@ document.addEventListener("click",async event=>{
     }
     if(target.dataset.action==="add-question"){
       captureAssignmentDraftFromDOM();
-      state.quizDraft.push({text:"",options:["","","",""],correct:0,points:10});
+      state.quizDraft.push({text:"",options:["","","",""],correct:-1,points:10});
       const container=document.getElementById("questionDraft");
       if(container)container.innerHTML=questionDraftHTML();
       captureAssignmentDraftFromDOM();
@@ -6726,7 +7339,11 @@ document.addEventListener("click",async event=>{
     }
 
     if(target.dataset.openFile){
-      await openPrivateFile(target.dataset.openFile,"preview",target.dataset.fileName||"");
+      await openPrivateFile(
+        target.dataset.openFile,
+        "preview",
+        target.dataset.fileName||""
+      );
       return;
     }
 
@@ -6854,6 +7471,13 @@ document.addEventListener("submit",async event=>{
 
   event.preventDefault();
 
+  // Cegah double-submit yang dapat membuat dua permintaan simpan berjalan
+  // bersamaan. Tombol diaktifkan kembali jika operasi gagal.
+  if(form.dataset.submitting==="true")return;
+  form.dataset.submitting="true";
+  const submitControls=[...form.querySelectorAll('button[type="submit"],input[type="submit"]')];
+  submitControls.forEach(control=>{control.disabled=true;});
+
   try{
     switch(form.id){
       case "authForm":{
@@ -6881,6 +7505,11 @@ document.addEventListener("submit",async event=>{
     const message=document.getElementById("authMessage");
     if(message&&form.id==="authForm"){
       message.innerHTML=`<div class="notice error">${esc(error.message)}</div>`;
+    }
+  }finally{
+    if(form.isConnected){
+      delete form.dataset.submitting;
+      submitControls.forEach(control=>{control.disabled=false;});
     }
   }
 });
